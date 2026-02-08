@@ -1,0 +1,11 @@
+[Unit]
+Description=Keyboard backlight key handler for Apple SPI Keyboard
+After=multi-user.target
+
+[Service]
+ExecStart=/usr/local/bin/kbd-backlight-handler
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

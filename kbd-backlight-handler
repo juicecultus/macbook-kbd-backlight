@@ -1,0 +1,29 @@
+#!/bin/bash
+# Listen for keyboard backlight keys and adjust spi::kbd_backlight via brightnessctl
+STEP=16
+
+# Find the Apple SPI Keyboard event device dynamically
+DEVICE=""
+for dev in /dev/input/event*; do
+    name=$(cat "/sys/class/input/$(basename "$dev")/device/name" 2>/dev/null)
+    if [[ "$name" == "Apple SPI Keyboard" ]]; then
+        DEVICE="$dev"
+        break
+    fi
+done
+
+if [[ -z "$DEVICE" ]]; then
+    echo "Apple SPI Keyboard not found" >&2
+    exit 1
+fi
+
+stdbuf -oL evtest "$DEVICE" 2>/dev/null | while read -r line; do
+    case "$line" in
+        *"KEY_KBDILLUMDOWN"*"value 1"*)
+            brightnessctl -d spi::kbd_backlight set ${STEP}- -q
+            ;;
+        *"KEY_KBDILLUMUP"*"value 1"*)
+            brightnessctl -d spi::kbd_backlight set +${STEP} -q
+            ;;
+    esac
+done
