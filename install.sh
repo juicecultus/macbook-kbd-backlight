@@ -2,7 +2,7 @@
 set -e
 
 # Check dependencies
-for cmd in evtest brightnessctl; do
+for cmd in evtest; do
     if ! command -v "$cmd" &>/dev/null; then
         echo "Error: '$cmd' is required. Install it first."
         echo "  Arch: sudo pacman -S $cmd"

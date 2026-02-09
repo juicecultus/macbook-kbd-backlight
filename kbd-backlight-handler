@@ -1,6 +1,10 @@
 #!/bin/bash
-# Listen for keyboard backlight keys and adjust spi::kbd_backlight via brightnessctl
+# Listen for keyboard backlight keys and adjust via UPower D-Bus
+# This triggers COSMIC's native OSD slider automatically
 STEP=16
+UPOWER_DEST="org.freedesktop.UPower"
+UPOWER_PATH="/org/freedesktop/UPower/KbdBacklight"
+UPOWER_IFACE="org.freedesktop.UPower.KbdBacklight"
 
 # Find the Apple SPI Keyboard event device dynamically
 DEVICE=""
@@ -17,13 +21,33 @@ if [[ -z "$DEVICE" ]]; then
     exit 1
 fi
 
+get_brightness() {
+    busctl --system call "$UPOWER_DEST" "$UPOWER_PATH" "$UPOWER_IFACE" GetBrightness | awk '{print $2}'
+}
+
+get_max() {
+    busctl --system call "$UPOWER_DEST" "$UPOWER_PATH" "$UPOWER_IFACE" GetMaxBrightness | awk '{print $2}'
+}
+
+set_brightness() {
+    busctl --system call "$UPOWER_DEST" "$UPOWER_PATH" "$UPOWER_IFACE" SetBrightness i "$1"
+}
+
+MAX=$(get_max)
+
 stdbuf -oL evtest "$DEVICE" 2>/dev/null | while read -r line; do
     case "$line" in
         *"KEY_KBDILLUMDOWN"*"value 1"*)
-            brightnessctl -d spi::kbd_backlight set ${STEP}- -q
+            cur=$(get_brightness)
+            new=$(( cur - STEP ))
+            (( new < 0 )) && new=0
+            set_brightness "$new"
             ;;
         *"KEY_KBDILLUMUP"*"value 1"*)
-            brightnessctl -d spi::kbd_backlight set +${STEP} -q
+            cur=$(get_brightness)
+            new=$(( cur + STEP ))
+            (( new > MAX )) && new=$MAX
+            set_brightness "$new"
             ;;
     esac
 done
