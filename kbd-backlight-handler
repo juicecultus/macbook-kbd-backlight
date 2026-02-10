@@ -1,7 +1,9 @@
 #!/bin/bash
 # Listen for keyboard backlight keys and adjust via UPower D-Bus
 # This triggers COSMIC's native OSD slider automatically
+# Also turns off backlight after IDLE_TIMEOUT seconds of inactivity
 STEP=16
+IDLE_TIMEOUT=5
 UPOWER_DEST="org.freedesktop.UPower"
 UPOWER_PATH="/org/freedesktop/UPower/KbdBacklight"
 UPOWER_IFACE="org.freedesktop.UPower.KbdBacklight"
@@ -34,20 +36,64 @@ set_brightness() {
 }
 
 MAX=$(get_max)
+SAVED_BRIGHTNESS=0
+IS_DIMMED=false
+SYSFS_BRIGHTNESS="/sys/class/leds/spi::kbd_backlight/brightness"
 
-stdbuf -oL evtest "$DEVICE" 2>/dev/null | while read -r line; do
-    case "$line" in
-        *"KEY_KBDILLUMDOWN"*"value 1"*)
-            cur=$(get_brightness)
-            new=$(( cur - STEP ))
-            (( new < 0 )) && new=0
-            set_brightness "$new"
-            ;;
-        *"KEY_KBDILLUMUP"*"value 1"*)
-            cur=$(get_brightness)
-            new=$(( cur + STEP ))
-            (( new > MAX )) && new=$MAX
-            set_brightness "$new"
-            ;;
-    esac
+# Write directly to sysfs — bypasses UPower so no OSD is triggered
+set_brightness_silent() {
+    echo "$1" > "$SYSFS_BRIGHTNESS"
+}
+
+save_and_dim() {
+    local cur
+    cur=$(get_brightness)
+    if (( cur > 0 )); then
+        SAVED_BRIGHTNESS=$cur
+        set_brightness_silent 0
+        IS_DIMMED=true
+    fi
+}
+
+restore_brightness() {
+    if $IS_DIMMED && (( SAVED_BRIGHTNESS > 0 )); then
+        set_brightness_silent "$SAVED_BRIGHTNESS"
+        IS_DIMMED=false
+    fi
+}
+
+stdbuf -oL evtest "$DEVICE" 2>/dev/null | while true; do
+    if read -t "$IDLE_TIMEOUT" -r line; then
+        # Key event received — restore if dimmed
+        case "$line" in
+            *"type 1 (EV_KEY)"*"value 1"*)
+                # Any key press: restore backlight if dimmed
+                if $IS_DIMMED; then
+                    restore_brightness
+                fi
+                ;;
+        esac
+        # Handle brightness keys specifically
+        case "$line" in
+            *"KEY_KBDILLUMDOWN"*"value 1"*)
+                IS_DIMMED=false
+                cur=$(get_brightness)
+                new=$(( cur - STEP ))
+                (( new < 0 )) && new=0
+                set_brightness "$new"
+                SAVED_BRIGHTNESS=$new
+                ;;
+            *"KEY_KBDILLUMUP"*"value 1"*)
+                IS_DIMMED=false
+                cur=$(get_brightness)
+                new=$(( cur + STEP ))
+                (( new > MAX )) && new=$MAX
+                set_brightness "$new"
+                SAVED_BRIGHTNESS=$new
+                ;;
+        esac
+    else
+        # Timeout — no keyboard activity for IDLE_TIMEOUT seconds
+        save_and_dim
+    fi
 done
